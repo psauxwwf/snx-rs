@@ -1,0 +1,18 @@
+services:
+  build:
+    build:
+      context: .
+      dockerfile: Dockerfile.build
+    container_name: "snx-rs"
+    image: snx-rs:build
+    platform: linux/amd64
+    user: "${SNX_RS_UID:-1000}:${SNX_RS_GID:-1000}"
+    environment:
+      SNX_RS_BUILD_VERSION: "${SNX_RS_BUILD_VERSION:-}"
+      SNX_RS_BUILD_COMMIT: "${SNX_RS_BUILD_COMMIT:-}"
+      CARGO_HOME: /build/.cargo
+    volumes:
+      - ./bin:/build/bin
+      - ./target:/build/target
+      - ./.cargo:/build/.cargo
+    network_mode: "host"

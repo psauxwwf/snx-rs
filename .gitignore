@@ -1,4 +1,6 @@
 /target
+/bin/snx-rs
+/bin/*.tar.gz
 /.idea
 /.vscode
 /.zed

@@ -1,0 +1,69 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+vars:
+  BIN: "{{.ROOT_DIR}}/bin"
+  APP: snx-rs
+  APP_BIN: "{{.BIN}}/{{.APP}}"
+  REPO_NAME:
+    sh: basename "{{.ROOT_DIR}}"
+  RELEASE_LINUX_ARCHIVE: "{{.BIN}}/{{.REPO_NAME}}_linux_amd64.tar.gz"
+  RELEASE_STAGE: "{{.BIN}}/.{{.APP}}-release"
+  VERSION:
+    sh: 'if [ -n "$SNX_RS_BUILD_VERSION" ]; then printf "%s\n" "$SNX_RS_BUILD_VERSION"; else git describe --tags --always --dirty 2>/dev/null || echo dev; fi'
+  COMMIT:
+    sh: 'if [ -n "$SNX_RS_BUILD_COMMIT" ]; then printf "%s\n" "$SNX_RS_BUILD_COMMIT"; else git rev-parse --short HEAD 2>/dev/null || echo none; fi'
+  RUST_PROFILE: lto
+  CARGO_FEATURES: "snxcore/vendored-openssl,snxcore/vendored-sqlite"
+
+tasks:
+  setup:
+    desc: Set up the build directory
+    internal: true
+    silent: true
+    cmds:
+      - mkdir -p "{{.BIN}}" "{{.ROOT_DIR}}/target" "{{.ROOT_DIR}}/.cargo"
+
+  build:
+    desc: Build the snx-rs binary in Docker
+    dir: "{{.ROOT_DIR}}"
+    deps: [setup]
+    cmds:
+      - >
+        SNX_RS_UID=$(id -u) SNX_RS_GID=$(id -g)
+        SNX_RS_BUILD_VERSION={{.VERSION | quote}}
+        SNX_RS_BUILD_COMMIT={{.COMMIT | quote}}
+        docker compose -f docker-compose.build.yaml up
+        --build --force-recreate --exit-code-from build build
+
+  build:rust:
+    desc: Build the snx-rs binary using the local Rust toolchain
+    dir: "{{.ROOT_DIR}}"
+    deps: [setup]
+    cmds:
+      - >
+        cargo build
+        --locked
+        --profile {{.RUST_PROFILE}}
+        -p {{.APP}}
+        --features {{.CARGO_FEATURES}}
+      - install -m 755 "{{.ROOT_DIR}}/target/{{.RUST_PROFILE}}/{{.APP}}" "{{.APP_BIN}}"
+
+  release:
+    desc: Build and publish a GitHub release with only snx-rs
+    dir: "{{.ROOT_DIR}}"
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: command -v gh
+        msg: Install GitHub CLI (gh) to publish releases
+    deps: [build]
+    cmds:
+      - rm -rf {{.RELEASE_STAGE | quote}} {{.RELEASE_LINUX_ARCHIVE | quote}}
+      - mkdir -p {{.RELEASE_STAGE | quote}}
+      - cp {{.APP_BIN | quote}} {{.RELEASE_STAGE | quote}}/
+      - cp {{.ROOT_DIR}}/README.md {{.ROOT_DIR}}/COPYING {{.RELEASE_STAGE | quote}}/
+      - tar -czf {{.RELEASE_LINUX_ARCHIVE | quote}} -C {{.RELEASE_STAGE | quote}} .
+      - rm -rf {{.RELEASE_STAGE | quote}}
+      - gh release create "{{.VERSION}}" {{.RELEASE_LINUX_ARCHIVE | quote}} --target "$(git rev-parse HEAD)" --generate-notes
